@@ -29,6 +29,7 @@ video,#photo{object-fit:cover;background:#000}
 .ctl{background:#fffffff0;border-radius:16px;padding:10px 14px;display:grid;gap:4px}
 .ctl label{display:grid;grid-template-columns:96px minmax(0,1fr);align-items:center;gap:10px;font-weight:600;font-size:15px;min-height:38px}
 input[type=range]{width:100%;accent-color:var(--coral);height:34px}
+#ui{background:none}#fix{min-height:58px;font-size:20px}
 .live .top{color:#fff;text-shadow:0 1px 5px #000}
 .msg{background:#fff;border-radius:14px;padding:12px 14px;font-weight:600}
 #file{position:absolute;opacity:0;width:1px;height:1px}
@@ -38,7 +39,7 @@ input[type=range]{width:100%;accent-color:var(--coral);height:34px}
 <body>
 <video id="video" playsinline muted hidden></video><img id="photo" alt="" hidden>
 <canvas id="c" aria-label="מודל תלת ממדי של המכונה"></canvas>
-<div class="top"><div><h1 id="name">טוען את המודל</h1><small id="size"></small></div><button id="back" onclick="location.href='./#machines'">חזרה</button><button id="exit" hidden>סגירה</button></div>
+<div id="ui"><div class="top"><div><h1 id="name">טוען את המודל</h1><small id="size"></small></div><button id="back" onclick="location.href='./#machines'">חזרה</button><button id="exit" hidden>סגירה</button></div>
 <div class="bot">
   <div class="msg" id="msg" role="status" hidden></div>
   <div class="ctl" id="ctl" hidden>
@@ -46,9 +47,12 @@ input[type=range]{width:100%;accent-color:var(--coral);height:34px}
     <label id="tiltRow"><span>זווית מבט</span><input id="tilt" type="range" min="3" max="70" value="24"></label>
     <label><span>סיבוב</span><input id="yaw" type="range" min="-180" max="180" value="-18"></label>
   </div>
+  <button class="main" id="fix" hidden>להציב כאן</button>
   <div class="two" id="tools" hidden><button id="a4" aria-pressed="false">השוואה לדף A4</button><button id="center">החזרה למרכז</button></div>
   <div class="pick" id="pick"></div>
+  <button id="gar" hidden>לא נצמד לדלפק? לפתוח ב-AR של Google</button>
   <div class="go" id="go"><button class="main" id="cam">פתיחת מצלמה</button><label class="b">תמונה של הדלפק<input id="file" type="file" accept="image/*"></label></div>
+</div>
 </div>
 <script type="module">
 import * as THREE from 'three';
@@ -69,7 +73,7 @@ shadow.rotation.x = -Math.PI / 2; shadow.position.y = .0006; holder.add(shadow);
 const a4 = new THREE.Group(); { const p = new THREE.Mesh(new THREE.PlaneGeometry(.297, .21), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .55 })); p.rotation.x = -Math.PI / 2; p.position.y = .001; a4.add(p);
   const e = new THREE.LineSegments(new THREE.EdgesGeometry(p.geometry), new THREE.LineBasicMaterial({ color: 0xf0503c })); e.rotation.x = -Math.PI / 2; e.position.y = .002; a4.add(e); a4.position.set(0, 0, .25); } a4.visible = false; holder.add(a4);
 
-const models = {}; let cur = 0, mode = 'view', stream = null, sensor = null, hasSensor = false, vw = 1280, vh = 720;
+const models = {}; let cur = 0, mode = 'view', stream = null, sensor = null, hasSensor = false, frozen = false, xr = null, vw = 1280, vh = 720;
 const anchor = new THREE.Vector2(0, -.12); let placed = false; let orbit = { yaw: -.45, pitch: .2 };
 function pick(i) {
   cur = i; const m = MACHINES[i];
@@ -84,7 +88,7 @@ document.fonts.ready.then(() => Promise.all([document.fonts.load('700 40px "Secu
 const say = t => { $('msg').hidden = !t; $('msg').textContent = t || ''; };
 // Slider to phone height above the counter: 1.10 m (small) down to 0.15 m (large)
 const height = () => .15 * Math.pow(1.1 / .15, 1 - $('h').value / 100);
-function size() { const w = innerWidth, h = innerHeight; R.setSize(w, h, false); C.aspect = w / h; C.updateProjectionMatrix(); }
+function size() { if (R.xr.isPresenting) return; const w = innerWidth, h = innerHeight; R.setSize(w, h, false); C.aspect = w / h; C.updateProjectionMatrix(); }
 addEventListener('resize', size); size();
 // A phone's main camera sees about 66 degrees along its long side; the picture is cropped to fill the screen
 function realFov() { const f = Math.max(vw, vh) / 2 / Math.tan(33 * Math.PI / 180), s = Math.max(innerWidth / vw, innerHeight / vh); return 2 * Math.atan(innerHeight / 2 / (f * s)) * 180 / Math.PI; }
@@ -97,31 +101,42 @@ function place(x, y) { // put the machine where this screen point meets the coun
   if (!ok || hit.distanceTo(C.position) > 6) return false; holder.position.copy(hit); return true;
 }
 function pose() {
+  if (mode === 'xr') return;
   if (mode === 'view') {
     C.fov = 30; C.updateProjectionMatrix(); holder.position.set(0, 0, 0); holder.rotation.y = 0;
     const d = Math.max(1.45, .95 / C.aspect), y = .23, off = d * .08; C.position.set(Math.sin(orbit.yaw) * Math.cos(orbit.pitch) * d, y + Math.sin(orbit.pitch) * d - off, Math.cos(orbit.yaw) * Math.cos(orbit.pitch) * d); C.lookAt(0, y - off, 0); return;
   }
   C.fov = realFov(); C.updateProjectionMatrix(); C.position.set(0, height(), 0);
   if (mode === 'live' && hasSensor) {
-    const r = Math.PI / 180; E.set(sensor.beta * r, (sensor.alpha || 0) * r, -(sensor.gamma || 0) * r, 'YXZ');
-    C.quaternion.setFromEuler(E).multiply(Q1).multiply(Q0.setFromAxisAngle(Zz, -(screen.orientation?.angle ?? 0) * r));
+    if (!frozen) {
+      const r = Math.PI / 180; E.set(sensor.beta * r, (sensor.alpha || 0) * r, -(sensor.gamma || 0) * r, 'YXZ');
+      T.setFromEuler(E).multiply(Q1).multiply(Q0.setFromAxisAngle(Zz, -(screen.orientation?.angle ?? 0) * r));
+      if (first) { C.quaternion.copy(T); first = false; } else C.quaternion.slerp(T, .12); // calm the sensor noise
+    }
   } else C.rotation.set(-$('tilt').value * Math.PI / 180, 0, 0, 'YXZ');
   C.updateMatrixWorld();
-  const free = mode !== 'live' || !hasSensor;
-  if (!placed || free) { if (place(anchor.x, anchor.y)) { placed = true; C.getWorldDirection(dir); face = Math.atan2(-dir.x, -dir.z); } }
+  if (place(anchor.x, anchor.y)) { placed = true; C.getWorldDirection(dir); face = Math.atan2(-dir.x, -dir.z); }
   holder.visible = placed; holder.rotation.y = face + $('yaw').value * Math.PI / 180;
 }
+const T = new THREE.Quaternion(); let first = true;
 let face = 0;
-function frame() { if (models[MACHINES[cur].id]) { pose(); R.render(S, C); } requestAnimationFrame(frame); } frame();
+R.xr.enabled = true;
+R.setAnimationLoop((t, f) => { if (!models[MACHINES[cur].id]) return; if (mode === 'xr') xrFrame(f); else pose(); R.render(S, C); });
 
 function enter(m) {
-  mode = m; placed = false; anchor.set(0, -.12); document.body.classList.toggle('live', m !== 'view');
+  mode = m; placed = false; freeze(false); first = true; anchor.set(0, -.12); document.body.classList.toggle('live', m !== 'view');
   $('exit').hidden = m === 'view'; $('back').hidden = m !== 'view'; $('ctl').hidden = $('tools').hidden = m === 'view'; $('go').hidden = m !== 'view';
   $('video').hidden = m !== 'live'; $('photo').hidden = m !== 'photo'; $('tiltRow').hidden = m === 'live' && hasSensor;
   if (m === 'view') { holder.visible = true; a4.visible = false; $('a4').setAttribute('aria-pressed', false); }
 }
+function freeze(on) {
+  frozen = on; const v = $('video'); if (v.srcObject) on ? v.pause() : v.play().catch(() => 0);
+  $('fix').hidden = mode !== 'live'; $('fix').textContent = on ? 'להמשיך לצלם' : 'לקבע כאן';
+  if (mode === 'live') say(on ? 'המכונה מקובעת. אפשר לגרור, לסובב ולשנות גודל.' : 'כוונו לדלפק ולחצו על המקום הרצוי.');
+}
 $('cam').onclick = async () => {
   say('');
+  if (xrOk) { try { await startXR(); return; } catch (e) { console.warn(e); xr = null; $('gar').hidden = !android; } }
   try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) DeviceOrientationEvent.requestPermission().catch(() => 0); } catch {}
   addEventListener('deviceorientation', onOri);
   try {
@@ -129,24 +144,84 @@ $('cam').onclick = async () => {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
   } catch (e) { say(e?.name === 'NotAllowedError' ? 'הדפדפן חסם את המצלמה. לחצו על הסמל שליד הכתובת, אשרו מצלמה ונסו שוב. אפשר גם לצלם דרך "תמונה של הדלפק".' : 'לא נמצאה מצלמה זמינה. אפשר לצלם דרך "תמונה של הדלפק".'); return; }
   const v = $('video'); v.srcObject = stream; v.onloadedmetadata = v.onresize = () => { vw = v.videoWidth; vh = v.videoHeight; }; await v.play().catch(() => 0);
-  enter('live'); say('כוונו לדלפק וגררו את המכונה למקום.'); setTimeout(() => { if (mode === 'live') { $('tiltRow').hidden = hasSensor; say(''); } }, 4000);
+  enter('live'); setTimeout(() => { if (mode === 'live') $('tiltRow').hidden = hasSensor; }, 1500);
 };
 $('file').onchange = e => {
   const f = e.target.files[0]; if (!f) return; e.target.value = '';
   const im = $('photo'); const u = URL.createObjectURL(f); im.onload = () => { vw = im.naturalWidth; vh = im.naturalHeight; enter('photo'); say('גררו את המכונה למקום, ואז כוונו את הגודל והזווית.'); setTimeout(() => say(''), 5000); URL.revokeObjectURL(u); }; im.onerror = () => say('לא הצלחתי לפתוח את התמונה. נסו קובץ JPG.'); im.src = u;
 };
-$('exit').onclick = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; $('video').srcObject = null; removeEventListener('deviceorientation', onOri); hasSensor = false; say(''); enter('view'); };
-$('center').onclick = () => { anchor.set(0, -.12); placed = false; };
+$('exit').onclick = () => { if (xr) { xr.end(); return; } stream?.getTracks().forEach(t => t.stop()); stream = null; $('video').srcObject = null; removeEventListener('deviceorientation', onOri); hasSensor = false; say(''); enter('view'); };
+$('center').onclick = () => { if (mode === 'xr') { rescan(); return; } anchor.set(0, -.12); placed = false; };
 $('a4').onclick = () => { a4.visible = !a4.visible; $('a4').setAttribute('aria-pressed', a4.visible); say(a4.visible ? 'שימו דף A4 אמיתי על הדלפק. הזיזו את "גודל" עד שהדפים באותו גודל.' : ''); };
-$('h').oninput = () => { if (mode === 'live' && hasSensor && placed) { const p = holder.position.clone().project(C); pose(); if (p.z < 1) place(p.x, p.y); } };
-let last = null; const cv = $('c');
-cv.onpointerdown = e => { last = [e.clientX, e.clientY]; if (mode !== 'view') { const p = holder.position.clone().project(C); last.push(p.x - (e.clientX / innerWidth * 2 - 1), p.y - (1 - e.clientY / innerHeight * 2)); } try { cv.setPointerCapture(e.pointerId); } catch {} };
+let last = null, moved = 0; const cv = $('c');
+cv.onpointerdown = e => { moved = 0; if (mode === 'xr') return; last = [e.clientX, e.clientY]; if (mode !== 'view') { const p = holder.position.clone().project(C); last.push(p.x - (e.clientX / innerWidth * 2 - 1), p.y - (1 - e.clientY / innerHeight * 2)); } try { cv.setPointerCapture(e.pointerId); } catch {} };
 cv.onpointermove = e => {
   if (!last) return;
   if (mode === 'view') { orbit.yaw -= (e.clientX - last[0]) * .009; orbit.pitch = Math.max(-.05, Math.min(1.2, orbit.pitch + (e.clientY - last[1]) * .006)); last = [e.clientX, e.clientY]; return; }
+  moved = Math.max(moved, Math.hypot(e.clientX - last[0], e.clientY - last[1])); if (moved < 9) return;
   const x = e.clientX / innerWidth * 2 - 1 + last[2], y = 1 - e.clientY / innerHeight * 2 + last[3];
   if (place(x, y)) anchor.set(x, y);
 };
-cv.onpointerup = cv.onpointercancel = () => last = null;
+cv.onpointercancel = () => last = null;
+cv.onpointerup = e => {
+  if (last && moved < 9 && mode === 'live' && !frozen) { const x = e.clientX / innerWidth * 2 - 1, y = 1 - e.clientY / innerHeight * 2; if (place(x, y)) { anchor.set(x, y); freeze(true); } }
+  last = null;
+};
+
+// --- Real AR: the phone tracks the counter; a tap pins the machine to it ---
+const android = /Android/i.test(navigator.userAgent); let xrOk = false;
+navigator.xr?.isSessionSupported('immersive-ar').then(ok => xrOk = ok).catch(() => 0).finally(() => { $('gar').hidden = xrOk || !android; });
+$('gar').onclick = () => {
+  const id = MACHINES[cur].id, file = new URL(id + '.glb', location.href).href;
+  location.href = 'intent://arvr.google.com/scene-viewer/1.0?file=' + encodeURIComponent(file) + '&mode=ar_preferred&resizable=false#Intent;scheme=https;package=com.google.ar.core;action=android.intent.action.VIEW;S.browser_fallback_url=' + encodeURIComponent(location.href) + ';end;';
+};
+const reticle = new THREE.Group(); reticle.visible = false; S.add(reticle);
+{ const m = new THREE.MeshBasicMaterial({ color: 0xf0503c, side: THREE.DoubleSide }); const ring = new THREE.Mesh(new THREE.RingGeometry(.075, .09, 48), m), dot = new THREE.Mesh(new THREE.CircleGeometry(.012, 24), m);
+  for (const o of [ring, dot]) { o.rotation.x = -Math.PI / 2; o.position.y = .003; reticle.add(o); } }
+let src = null, touchSrc = null, spot = null, touchSpot = null, pin = null, locked = false, xrYaw = 0;
+const goal = new THREE.Vector3(), mtx = new THREE.Matrix4(), up = new THREE.Vector3();
+function flat(result, space) { // only level surfaces, not walls
+  const p = result.getPose(space); if (!p) return null; mtx.fromArray(p.transform.matrix); up.setFromMatrixColumn(mtx, 1);
+  return up.y > .9 ? { result, pos: new THREE.Vector3().setFromMatrixPosition(mtx) } : null;
+}
+const best = (list, space) => { for (const h of list) { const f = flat(h, space); if (f) return f; } return null; };
+async function startXR() {
+  const s = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay', 'anchors'], domOverlay: { root: $('ui') } });
+  xr = s; S.background = null; R.xr.setReferenceSpaceType('local');
+  s.addEventListener('end', endXR); s.addEventListener('select', tapXR);
+  try {
+    await R.xr.setSession(s);
+    src = await s.requestHitTestSource({ space: await s.requestReferenceSpace('viewer') });
+    touchSrc = await s.requestHitTestSourceForTransientInput?.({ profile: 'generic-touchscreen' }).catch(() => null);
+  } catch (e) { await s.end().catch(() => 0); throw e; }
+  enter('xr'); $('h').parentElement.hidden = $('tiltRow').hidden = true; $('a4').hidden = true; $('tools').style.gridTemplateColumns = '1fr'; $('center').textContent = 'להזיז למקום אחר'; rescan();
+}
+function rescan() { pin?.delete?.(); pin = null; locked = false; holder.visible = false; $('fix').hidden = false; $('fix').textContent = 'להציב כאן'; $('ctl').hidden = $('tools').hidden = true; say('הזיזו את הטלפון לאט מול הדלפק, עד שמופיע עיגול.'); }
+function lockAt(h) {
+  if (locked || !h) return; locked = true; goal.copy(h.pos); holder.position.copy(h.pos); holder.visible = true; reticle.visible = false;
+  const c = R.xr.getCamera(); xrYaw = Math.atan2(c.matrixWorld.elements[12] - h.pos.x, c.matrixWorld.elements[14] - h.pos.z); $('yaw').value = 0;
+  h.result.createAnchor?.().then(a => { if (locked) pin = a; else a.delete(); }).catch(() => 0);
+  $('fix').hidden = true; $('ctl').hidden = $('tools').hidden = false; say('');
+}
+const tapXR = () => { if (!locked) lockAt(touchSpot || spot); };
+$('fix').onclick = () => { if (mode === 'xr') { if (spot) lockAt(spot); else say('עוד לא זוהה משטח. הזיזו את הטלפון לאט, ונסו להניח חפץ או דף על הדלפק.'); } else freeze(!frozen); };
+document.querySelectorAll('.top>*,.bot>*').forEach(e => e.addEventListener('beforexrselect', v => v.preventDefault()));
+function xrFrame(f) {
+  if (!f) return; const space = R.xr.getReferenceSpace(); if (!space) return;
+  if (!locked) {
+    const had = !!spot; spot = src ? best(f.getHitTestResults(src), space) : null;
+    touchSpot = null; if (touchSrc) for (const g of f.getHitTestResultsForTransientInput(touchSrc)) touchSpot = best(g.results, space) || touchSpot;
+    reticle.visible = !!spot; if (spot) { reticle.position.copy(spot.pos); if (!had) say('לחצו על המקום שבו תעמוד המכונה.'); }
+    return;
+  }
+  const p = pin && f.trackedAnchors?.has(pin) ? f.getPose(pin.anchorSpace, space) : null; // follow the pinned point, smoothing tiny corrections
+  if (p) goal.set(p.transform.position.x, p.transform.position.y, p.transform.position.z);
+  const d = holder.position.distanceTo(goal); if (d > .004) holder.position.lerp(goal, d > .25 ? 1 : .06);
+  holder.rotation.y = xrYaw + $('yaw').value * Math.PI / 180;
+}
+function endXR() {
+  src = touchSrc = spot = touchSpot = pin = null; locked = false; xr = null; reticle.visible = false;
+  $('h').parentElement.hidden = false; $('a4').hidden = false; $('tools').style.gridTemplateColumns = ''; $('center').textContent = 'החזרה למרכז'; say(''); enter('view'); size();
+}
 </script>
 </body></html>
