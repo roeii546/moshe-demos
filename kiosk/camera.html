@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8">
+<title>המכונה על הדלפק</title>
+<meta name="claude:search" content="Hebrew augmented reality viewer for three phone charger rental machines. Turn a 3D model, open the phone camera or pick a photo of a counter, and place the machine there at true size. Dark full-screen camera view with large buttons. Also: AR preview, try in your space, 3D viewer.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Assistant:wght@400;600;700&family=Secular+One&display=swap" rel="stylesheet">
+<meta name="robots" content="noindex"><script type="importmap">{"imports":{"three":"./lib/three.module.min.js","three/addons/geometries/RoundedBoxGeometry.js":"./lib/RoundedBoxGeometry.js","three/addons/environments/RoomEnvironment.js":"./lib/RoomEnvironment.js"}}</script>
+<style>
+:root{color-scheme:light;--deep:#063b52;--sea:#0b6e8f;--coral:#f0503c;--sand:#ffe3a6}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:linear-gradient(#bdeef4,#8fdcea 58%,var(--sand) 58.2%);color:var(--deep);font:400 17px/1.4 Assistant,Arial,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+h1{font:400 27px/1.1 "Secular One",Arial,sans-serif;margin:0}
+button,label.b{font:700 17px/1.15 Assistant,Arial,sans-serif;min-height:48px;border:0;border-radius:14px;padding:10px 16px;background:#fff;color:var(--deep);cursor:pointer;display:grid;place-items:center;text-align:center}
+button:focus-visible,label.b:focus-within,input:focus-visible{outline:3px solid var(--sea);outline-offset:2px}
+.main{background:var(--coral);color:#fff}
+video,#photo,canvas{position:fixed;inset:0;width:100%;height:100%}
+video,#photo{object-fit:cover;background:#000}
+[hidden]{display:none!important}
+.top,.bot{position:fixed;inset-inline:0;z-index:3;padding:14px 16px;pointer-events:none}
+.top>*,.bot>*{pointer-events:auto}
+.top{top:0;display:flex;justify-content:space-between;gap:12px;align-items:start}
+.top small{display:block;font-size:15px;margin-top:4px}
+.bot{bottom:0;display:grid;gap:10px;max-width:640px;margin:auto}
+.pick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pick button{font-size:15px;padding:8px 6px}
+.pick [aria-pressed=true],#a4[aria-pressed=true]{background:var(--deep);color:#fff}
+.go{display:grid;grid-template-columns:1.2fr 1fr;gap:8px}
+.ctl{background:#fffffff0;border-radius:16px;padding:10px 14px;display:grid;gap:4px}
+.ctl label{display:grid;grid-template-columns:96px minmax(0,1fr);align-items:center;gap:10px;font-weight:600;font-size:15px;min-height:38px}
+input[type=range]{width:100%;accent-color:var(--coral);height:34px}
+.live .top{color:#fff;text-shadow:0 1px 5px #000}
+.msg{background:#fff;border-radius:14px;padding:12px 14px;font-weight:600}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+@media(max-height:620px){h1{font-size:22px}.ctl label{min-height:32px}}
+</style></head>
+<body>
+<video id="video" playsinline muted hidden></video><img id="photo" alt="" hidden>
+<canvas id="c" aria-label="מודל תלת ממדי של המכונה"></canvas>
+<div class="top"><div><h1 id="name">טוען את המודל</h1><small id="size"></small></div><button id="back" onclick="location.href='./#machines'">חזרה</button><button id="exit" hidden>סגירה</button></div>
+<div class="bot">
+  <div class="msg" id="msg" role="status" hidden></div>
+  <div class="ctl" id="ctl" hidden>
+    <label><span id="hl">גודל</span><input id="h" type="range" min="0" max="100" value="22"></label>
+    <label id="tiltRow"><span>זווית מבט</span><input id="tilt" type="range" min="3" max="70" value="24"></label>
+    <label><span>סיבוב</span><input id="yaw" type="range" min="-180" max="180" value="-18"></label>
+  </div>
+  <div class="two" id="tools" hidden><button id="a4" aria-pressed="false">השוואה לדף A4</button><button id="center">החזרה למרכז</button></div>
+  <div class="pick" id="pick"></div>
+  <div class="go" id="go"><button class="main" id="cam">פתיחת מצלמה</button><label class="b">תמונה של הדלפק<input id="file" type="file" accept="image/*"></label></div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { build, MACHINES } from './models.js';
+const $ = i => document.getElementById(i);
+const R = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, alpha: true });
+R.setPixelRatio(Math.min(devicePixelRatio, 2)); R.toneMapping = THREE.ACESFilmicToneMapping; R.shadowMap.enabled = false;
+const S = new THREE.Scene(); S.environment = new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(), .04).texture;
+const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(1, 2, 1.6); S.add(sun);
+const C = new THREE.PerspectiveCamera(30, 1, .01, 30);
+const holder = new THREE.Group(); S.add(holder);
+// soft contact shadow
+const sc = document.createElement('canvas'); sc.width = sc.height = 256; { const g = sc.getContext('2d'); g.filter = 'blur(16px)'; g.fillStyle = '#000'; g.fillRect(58, 58, 140, 140); }
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(.45, .4), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, opacity: .55, depthWrite: false }));
+shadow.rotation.x = -Math.PI / 2; shadow.position.y = .0006; holder.add(shadow);
+// A4 sheet, 21 x 29.7 cm, beside the machine
+const a4 = new THREE.Group(); { const p = new THREE.Mesh(new THREE.PlaneGeometry(.297, .21), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .55 })); p.rotation.x = -Math.PI / 2; p.position.y = .001; a4.add(p);
+  const e = new THREE.LineSegments(new THREE.EdgesGeometry(p.geometry), new THREE.LineBasicMaterial({ color: 0xf0503c })); e.rotation.x = -Math.PI / 2; e.position.y = .002; a4.add(e); a4.position.set(0, 0, .25); } a4.visible = false; holder.add(a4);
+
+const models = {}; let cur = 0, mode = 'view', stream = null, sensor = null, hasSensor = false, vw = 1280, vh = 720;
+const anchor = new THREE.Vector2(0, -.12); let placed = false; let orbit = { yaw: -.45, pitch: .2 };
+function pick(i) {
+  cur = i; const m = MACHINES[i];
+  if (!models[m.id]) { models[m.id] = build(m.id); holder.add(models[m.id]); }
+  for (const k in models) models[k].visible = k === m.id;
+  $('name').textContent = m.name; $('size').textContent = m.size + (m.note ? '. ' + m.note : '');
+  [...$('pick').children].forEach((b, j) => b.setAttribute('aria-pressed', j === i));
+}
+MACHINES.forEach((m, i) => { const b = document.createElement('button'); b.id = 'm-' + m.id; b.textContent = m.name; b.onclick = () => pick(i); $('pick').append(b); });
+document.fonts.ready.then(() => Promise.all([document.fonts.load('700 40px "Secular One"', 'מטען'), 0]).catch(() => 0)).finally(() => pick(Math.max(0, MACHINES.findIndex(m => '#' + m.id === location.hash))));
+
+const say = t => { $('msg').hidden = !t; $('msg').textContent = t || ''; };
+// Slider to phone height above the counter: 1.10 m (small) down to 0.15 m (large)
+const height = () => .15 * Math.pow(1.1 / .15, 1 - $('h').value / 100);
+function size() { const w = innerWidth, h = innerHeight; R.setSize(w, h, false); C.aspect = w / h; C.updateProjectionMatrix(); }
+addEventListener('resize', size); size();
+// A phone's main camera sees about 66 degrees along its long side; the picture is cropped to fill the screen
+function realFov() { const f = Math.max(vw, vh) / 2 / Math.tan(33 * Math.PI / 180), s = Math.max(innerWidth / vw, innerHeight / vh); return 2 * Math.atan(innerHeight / 2 / (f * s)) * 180 / Math.PI; }
+
+const E = new THREE.Euler(), Q0 = new THREE.Quaternion(), Q1 = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2), Zz = new THREE.Vector3(0, 0, 1);
+function onOri(e) { if (e.beta == null) return; hasSensor = true; sensor = e; }
+const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3(), dir = new THREE.Vector3();
+function place(x, y) { // put the machine where this screen point meets the counter
+  ray.setFromCamera({ x, y }, C); const ok = ray.ray.intersectPlane(plane, hit);
+  if (!ok || hit.distanceTo(C.position) > 6) return false; holder.position.copy(hit); return true;
+}
+function pose() {
+  if (mode === 'view') {
+    C.fov = 30; C.updateProjectionMatrix(); holder.position.set(0, 0, 0); holder.rotation.y = 0;
+    const d = Math.max(1.45, .95 / C.aspect), y = .23, off = d * .08; C.position.set(Math.sin(orbit.yaw) * Math.cos(orbit.pitch) * d, y + Math.sin(orbit.pitch) * d - off, Math.cos(orbit.yaw) * Math.cos(orbit.pitch) * d); C.lookAt(0, y - off, 0); return;
+  }
+  C.fov = realFov(); C.updateProjectionMatrix(); C.position.set(0, height(), 0);
+  if (mode === 'live' && hasSensor) {
+    const r = Math.PI / 180; E.set(sensor.beta * r, (sensor.alpha || 0) * r, -(sensor.gamma || 0) * r, 'YXZ');
+    C.quaternion.setFromEuler(E).multiply(Q1).multiply(Q0.setFromAxisAngle(Zz, -(screen.orientation?.angle ?? 0) * r));
+  } else C.rotation.set(-$('tilt').value * Math.PI / 180, 0, 0, 'YXZ');
+  C.updateMatrixWorld();
+  const free = mode !== 'live' || !hasSensor;
+  if (!placed || free) { if (place(anchor.x, anchor.y)) { placed = true; C.getWorldDirection(dir); face = Math.atan2(-dir.x, -dir.z); } }
+  holder.visible = placed; holder.rotation.y = face + $('yaw').value * Math.PI / 180;
+}
+let face = 0;
+function frame() { if (models[MACHINES[cur].id]) { pose(); R.render(S, C); } requestAnimationFrame(frame); } frame();
+
+function enter(m) {
+  mode = m; placed = false; anchor.set(0, -.12); document.body.classList.toggle('live', m !== 'view');
+  $('exit').hidden = m === 'view'; $('back').hidden = m !== 'view'; $('ctl').hidden = $('tools').hidden = m === 'view'; $('go').hidden = m !== 'view';
+  $('video').hidden = m !== 'live'; $('photo').hidden = m !== 'photo'; $('tiltRow').hidden = m === 'live' && hasSensor;
+  if (m === 'view') { holder.visible = true; a4.visible = false; $('a4').setAttribute('aria-pressed', false); }
+}
+$('cam').onclick = async () => {
+  say('');
+  try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) DeviceOrientationEvent.requestPermission().catch(() => 0); } catch {}
+  addEventListener('deviceorientation', onOri);
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw 0;
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+  } catch (e) { say(e?.name === 'NotAllowedError' ? 'הדפדפן חסם את המצלמה. לחצו על הסמל שליד הכתובת, אשרו מצלמה ונסו שוב. אפשר גם לצלם דרך "תמונה של הדלפק".' : 'לא נמצאה מצלמה זמינה. אפשר לצלם דרך "תמונה של הדלפק".'); return; }
+  const v = $('video'); v.srcObject = stream; v.onloadedmetadata = v.onresize = () => { vw = v.videoWidth; vh = v.videoHeight; }; await v.play().catch(() => 0);
+  enter('live'); say('כוונו לדלפק וגררו את המכונה למקום.'); setTimeout(() => { if (mode === 'live') { $('tiltRow').hidden = hasSensor; say(''); } }, 4000);
+};
+$('file').onchange = e => {
+  const f = e.target.files[0]; if (!f) return; e.target.value = '';
+  const im = $('photo'); const u = URL.createObjectURL(f); im.onload = () => { vw = im.naturalWidth; vh = im.naturalHeight; enter('photo'); say('גררו את המכונה למקום, ואז כוונו את הגודל והזווית.'); setTimeout(() => say(''), 5000); URL.revokeObjectURL(u); }; im.onerror = () => say('לא הצלחתי לפתוח את התמונה. נסו קובץ JPG.'); im.src = u;
+};
+$('exit').onclick = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; $('video').srcObject = null; removeEventListener('deviceorientation', onOri); hasSensor = false; say(''); enter('view'); };
+$('center').onclick = () => { anchor.set(0, -.12); placed = false; };
+$('a4').onclick = () => { a4.visible = !a4.visible; $('a4').setAttribute('aria-pressed', a4.visible); say(a4.visible ? 'שימו דף A4 אמיתי על הדלפק. הזיזו את "גודל" עד שהדפים באותו גודל.' : ''); };
+$('h').oninput = () => { if (mode === 'live' && hasSensor && placed) { const p = holder.position.clone().project(C); pose(); if (p.z < 1) place(p.x, p.y); } };
+let last = null; const cv = $('c');
+cv.onpointerdown = e => { last = [e.clientX, e.clientY]; if (mode !== 'view') { const p = holder.position.clone().project(C); last.push(p.x - (e.clientX / innerWidth * 2 - 1), p.y - (1 - e.clientY / innerHeight * 2)); } try { cv.setPointerCapture(e.pointerId); } catch {} };
+cv.onpointermove = e => {
+  if (!last) return;
+  if (mode === 'view') { orbit.yaw -= (e.clientX - last[0]) * .009; orbit.pitch = Math.max(-.05, Math.min(1.2, orbit.pitch + (e.clientY - last[1]) * .006)); last = [e.clientX, e.clientY]; return; }
+  const x = e.clientX / innerWidth * 2 - 1 + last[2], y = 1 - e.clientY / innerHeight * 2 + last[3];
+  if (place(x, y)) anchor.set(x, y);
+};
+cv.onpointerup = cv.onpointercancel = () => last = null;
+</script>
+</body></html>
